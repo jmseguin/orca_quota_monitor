@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 2,
+  "id": "antigravity-quota-monitor",
+  "name": "Antigravity Quota Monitor",
+  "version": "0.1.0",
+  "description": "Monitors Antigravity model quotas (Weekly & 5h) with dual-ring gauges, reset timers, burn-rate runway, and included models.",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "antigravity-quota-monitor",
+        "title": "Antigravity Quota Monitor",
+        "icon": "blocks",
+        "entry": "src/panel.html",
+        "ui": "html"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ]
+}

@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity Quota Monitor</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: var(--orca-bg, #121417);
+      --surface: var(--orca-surface, #1a1d23);
+      --surface-2: var(--orca-surface-2, #22262f);
+      --border: var(--orca-border, rgba(255, 255, 255, 0.1));
+      --text: var(--orca-text, #e8eaed);
+      --muted: var(--orca-text-muted, #9aa0a6);
+      --accent: var(--orca-accent, #4da3ff);
+      --green: #22c55e;
+      --yellow: #eab308;
+      --red: #ef4444;
+      --ring-track: rgba(255, 255, 255, 0.1);
+    }
+    html.light {
+      --bg: var(--orca-bg, #f6f7f9);
+      --surface: var(--orca-surface, #ffffff);
+      --surface-2: var(--orca-surface-2, #f0f2f5);
+      --border: var(--orca-border, rgba(0, 0, 0, 0.1));
+      --text: var(--orca-text, #181a1f);
+      --muted: var(--orca-text-muted, #5f6368);
+      --ring-track: rgba(0, 0, 0, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      line-height: 1.4;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .header-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .header-meta {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn:hover { filter: brightness(1.1); }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .error-banner {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: var(--red);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      font-size: 11px;
+    }
+    .group-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .group-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .group-name {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .gauge-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 4px 0 10px;
+    }
+    .gauge-legend {
+      display: flex;
+      gap: 12px;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .legend-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 0 8px;
+      border-top: 1px solid var(--border);
+    }
+    .status-label {
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid currentColor;
+    }
+    .tone-Normal { color: var(--green); }
+    .tone-Warning { color: var(--yellow); }
+    .tone-Danger { color: var(--red); }
+
+    .tile {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-top: 8px;
+    }
+    .tile-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .tile-row + .tile-row {
+      margin-top: 4px;
+    }
+    .tile-title {
+      font-weight: 600;
+      font-size: 11.5px;
+    }
+    .tile-pct {
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+    }
+    .tile-sub {
+      font-size: 10.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .tile-burn {
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      justify-content: space-between;
+    }
+    .models-section {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .models-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .models-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .model-pill {
+      font-size: 10.5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: transparent;
+      white-space: nowrap;
+    }
+    .burn-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .burn-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 4px 0;
+      font-size: 11px;
+      border-top: 1px solid var(--border);
+    }
+    .burn-row:first-of-type { border-top: none; }
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      padding: 24px 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="header-title">Antigravity Quota Monitor</div>
+      <div class="header-meta" id="updated-at">Loading…</div>
+    </div>
+    <button class="btn" id="refresh-btn" type="button">Refresh</button>
+  </div>
+  <div id="error-box"></div>
+  <div id="content"><div class="empty-state">Fetching quota data from agy…</div></div>
+
+  <script>
+    const state = { snapshot: null, loading: false };
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function toneForPct(pct) {
+      if (pct > 20) return 'Normal';
+      if (pct > 5) return 'Warning';
+      return 'Danger';
+    }
+
+    function colorHex(pct) {
+      if (pct > 20) return 'var(--green)';
+      if (pct > 5) return 'var(--yellow)';
+      return 'var(--red)';
+    }
+
+    function formatCountdown(secs) {
+      if (secs === null || secs === undefined) return '—';
+      const s = Math.max(0, Math.round(secs));
+      if (s === 0) return 'now';
+      const d = Math.floor(s / 86400);
+      const h = Math.floor((s % 86400) / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      if (d > 0) return `${d}d ${h}h ${m}m`;
+      if (h > 0) return `${h}h ${m}m`;
+      if (m > 0) return `${m}m ${s % 60}s`;
+      return `${s}s`;
+    }
+
+    function formatResetTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '—';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function liveResetSeconds(bucket) {
+      if (!bucket || bucket.disabled) return null;
+      if (bucket.resetTime) {
+        const ms = Date.parse(bucket.resetTime) - Date.now();
+        if (!Number.isNaN(ms)) return Math.max(0, Math.round(ms / 1000));
+      }
+      return bucket.resetInSeconds;
+    }
+
+    function renderDualRingSvg(group) {
+      const wkPct = group.weekly ? group.weekly.remainingPct : 0;
+      const fhPct = group.fiveHour && !group.fiveHour.disabled ? group.fiveHour.remainingPct : 0;
+      const fhDisabled = Boolean(group.fiveHour && group.fiveHour.disabled);
+
+      const rOuter = 44;
+      const cOuter = 2 * Math.PI * rOuter;
+      const offOuter = cOuter * (1 - Math.max(0, Math.min(100, wkPct)) / 100);
+
+      const rInner = 33;
+      const cInner = 2 * Math.PI * rInner;
+      const offInner = cInner * (1 - Math.max(0, Math.min(100, fhPct)) / 100);
+
+      const centerColor = colorHex(group.effectivePct);
+      const outerColor = colorHex(wkPct);
+      const innerColor = fhDisabled ? 'var(--muted)' : colorHex(fhPct);
+
+      return `
+        <div class="gauge-wrap">
+          <svg width="110" height="110" viewBox="0 0 110 110" aria-label="${esc(group.name)} gauge">
+            <g transform="rotate(-90 55 55)">
+              <circle cx="55" cy="55" r="${rOuter}" fill="none" stroke="var(--ring-track)" stroke-width="7" />
+              <circle cx="55" cy="55" r="${rOuter}" fill="none" stroke="${outerColor}" stroke-width="7"
+                stroke-linecap="round" stroke-dasharray="${cOuter.toFixed(2)}" stroke-dashoffset="${offOuter.toFixed(2)}" />
+              <circle cx="55" cy="55" r="${rInner}" fill="none" stroke="var(--ring-track)" stroke-width="6"
+                ${fhDisabled ? 'stroke-dasharray="3 4"' : ''} />
+              ${fhDisabled ? '' : `
+                <circle cx="55" cy="55" r="${rInner}" fill="none" stroke="${innerColor}" stroke-width="6"
+                  stroke-linecap="round" stroke-dasharray="${cInner.toFixed(2)}" stroke-dashoffset="${offInner.toFixed(2)}" />
+              `}
+            </g>
+            <text x="55" y="55" text-anchor="middle" dominant-baseline="central"
+              fill="${centerColor}" font-size="18" font-weight="700">${Math.round(group.effectivePct)}%</text>
+          </svg>
+          <div class="gauge-legend">
+            <span><span class="legend-dot" style="background:${outerColor}"></span>Wk ${wkPct.toFixed(0)}%</span>
+            <span><span class="legend-dot" style="background:${innerColor}"></span>5h ${fhDisabled ? 'Disabled' : fhPct.toFixed(0) + '%'}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTile(title, bucket) {
+      if (!bucket) return '';
+      if (bucket.disabled) {
+        return `
+          <div class="tile">
+            <div class="tile-row">
+              <span class="tile-title">${esc(title)}</span>
+              <span class="tile-pct" style="color:var(--muted)">Disabled</span>
+            </div>
+            <div class="tile-row">
+              <span class="tile-sub">Capped by weekly limit</span>
+              <span class="tile-sub">—</span>
+            </div>
+          </div>
+        `;
+      }
+      const secs = liveResetSeconds(bucket);
+      const tone = toneForPct(bucket.remainingPct);
+      const burnHtml =
+        bucket.burnRatePctPerHour !== null && bucket.burnRatePctPerHour !== undefined
+          ? `<div class="tile-burn">
+               <span>Burn: ${bucket.burnRatePctPerHour.toFixed(1)}%/hr</span>
+               <span>Est. empty: ${bucket.estEmptyInSeconds !== null ? '~' + formatCountdown(bucket.estEmptyInSeconds) : '—'}</span>
+             </div>`
+          : '';
+
+      return `
+        <div class="tile">
+          <div class="tile-row">
+            <span class="tile-title">${esc(title)}</span>
+            <span class="tile-pct tone-${tone}">${bucket.remainingPct.toFixed(2)}%</span>
+          </div>
+          <div class="tile-row">
+            <span class="tile-sub">Reset in: ${formatCountdown(secs)}</span>
+            <span class="tile-sub">Reset Time: ${formatResetTime(bucket.resetTime)}</span>
+          </div>
+          ${burnHtml}
+        </div>
+      `;
+    }
+
+    function render() {
+      const snap = state.snapshot;
+      const errBox = document.getElementById('error-box');
+      const content = document.getElementById('content');
+      const updatedEl = document.getElementById('updated-at');
+      const refreshBtn = document.getElementById('refresh-btn');
+
+      refreshBtn.disabled = state.loading;
+      refreshBtn.textContent = state.loading ? 'Refreshing…' : 'Refresh';
+
+      if (!snap) return;
+      updatedEl.textContent = `Updated ${new Date(snap.updatedAt).toLocaleTimeString()}`;
+
+      errBox.innerHTML = snap.error ? `<div class="error-banner">${esc(snap.error)}</div>` : '';
+
+      if (!snap.groups || snap.groups.length === 0) {
+        content.innerHTML = '<div class="empty-state">No quota groups reported by agy usage.</div>';
+        return;
+      }
+
+      const cardsHtml = snap.groups.map((g) => {
+        const modelsHtml = g.models
+          .map((m) => `<span class="model-pill">${esc(m)}</span>`)
+          .join('');
+        return `
+          <div class="group-card">
+            <div class="group-header">
+              <span class="group-name">${esc(g.name)}</span>
+            </div>
+            ${renderDualRingSvg(g)}
+            <div class="status-row">
+              <span class="status-label">Status</span>
+              <span class="status-pill tone-${g.status}">${esc(g.status)}</span>
+            </div>
+            ${renderTile('Weekly Limit Remaining', g.weekly)}
+            ${renderTile('Five Hour Limit Remaining', g.fiveHour)}
+            <div class="models-section">
+              <div class="models-title">Included Models (${g.models.length}):</div>
+              <div class="models-pills">${modelsHtml}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const burnStats = snap.modelBurnStats || [];
+      const burnHtml = burnStats.length > 0
+        ? burnStats.map((s) => `
+            <div class="burn-row">
+              <span>${esc(s.model)}</span>
+              <span><strong>${s.avgPctPerHour.toFixed(1)}%/hr</strong> <span class="tile-sub">(${s.samples} samples)</span></span>
+            </div>
+          `).join('')
+        : '<div class="tile-sub">Tracking begins automatically as quota changes during sessions.</div>';
+
+      content.innerHTML = `
+        ${cardsHtml}
+        <div class="burn-card">
+          <div class="models-title" style="margin-bottom:6px">Observed Model Burn Rates</div>
+          ${burnHtml}
+        </div>
+      `;
+    }
+
+    async function loadInitial() {
+      if (!window.orca || !window.orca.plugin) return;
+      state.loading = true;
+      render();
+      try {
+        state.snapshot = await window.orca.plugin.request('quota.get');
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    document.getElementById('refresh-btn').addEventListener('click', async () => {
+      if (!window.orca || !window.orca.plugin || state.loading) return;
+      state.loading = true;
+      render();
+      try {
+        state.snapshot = await window.orca.plugin.request('quota.refresh');
+      } finally {
+        state.loading = false;
+        render();
+      }
+    });
+
+    if (window.orca && window.orca.plugin) {
+      window.orca.plugin.on('quota.updated', (snap) => {
+        state.snapshot = snap;
+        render();
+      });
+      void loadInitial();
+    }
+
+    setInterval(() => {
+      if (state.snapshot) render();
+    }, 1000);
+  </script>
+</body>
+</html>
