@@ -180,16 +180,28 @@
       padding-top: 8px;
       border-top: 1px solid var(--border);
     }
-    .models-title {
+    .models-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: transparent;
+      border: none;
+      padding: 2px 0;
+      color: var(--muted);
       font-size: 11px;
       font-weight: 600;
-      color: var(--muted);
-      margin-bottom: 6px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .models-toggle:hover {
+      color: var(--text);
     }
     .models-pills {
       display: flex;
       flex-wrap: wrap;
       gap: 5px;
+      margin-top: 6px;
     }
     .model-pill {
       font-size: 10.5px;
@@ -233,7 +245,7 @@
   <div id="content"><div class="empty-state">Fetching quota data from agy…</div></div>
 
   <script>
-    const state = { snapshot: null, loading: false };
+    const state = { snapshot: null, loading: false, expandedModels: {} };
 
     function esc(str) {
       return String(str ?? '')
@@ -389,9 +401,10 @@
       }
 
       const cardsHtml = snap.groups.map((g) => {
-        const modelsHtml = g.models
-          .map((m) => `<span class="model-pill">${esc(m)}</span>`)
-          .join('');
+        const isOpen = Boolean(state.expandedModels[g.id]);
+        const modelsHtml = isOpen
+          ? `<div class="models-pills">${g.models.map((m) => `<span class="model-pill">${esc(m)}</span>`).join('')}</div>`
+          : '';
         return `
           <div class="group-card">
             <div class="group-header">
@@ -405,8 +418,11 @@
             ${renderTile('Weekly Limit Remaining', g.weekly)}
             ${renderTile('Five Hour Limit Remaining', g.fiveHour)}
             <div class="models-section">
-              <div class="models-title">Included Models (${g.models.length}):</div>
-              <div class="models-pills">${modelsHtml}</div>
+              <button class="models-toggle" type="button" data-toggle-models="${esc(g.id)}" aria-expanded="${isOpen}">
+                <span>Included Models (${g.models.length})</span>
+                <span>${isOpen ? '▾' : '▸'}</span>
+              </button>
+              ${modelsHtml}
             </div>
           </div>
         `;
@@ -442,6 +458,15 @@
         render();
       }
     }
+
+    document.getElementById('content').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-toggle-models]');
+      if (!btn) return;
+      const groupId = btn.getAttribute('data-toggle-models');
+      if (!groupId) return;
+      state.expandedModels[groupId] = !state.expandedModels[groupId];
+      render();
+    });
 
     document.getElementById('refresh-btn').addEventListener('click', async () => {
       if (!window.orca || !window.orca.plugin || state.loading) return;
