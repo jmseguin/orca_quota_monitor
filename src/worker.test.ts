@@ -5,8 +5,8 @@ test('parses agy models output and strips ANSI spinners', () => {
   const raw = [
     '\x1b[2K\r⠋ Fetching available models...',
     'gemini-4-hydrogen-medium       Gemini 4 Hydrogen (Medium)',
-    'gemini-4-carbon-high           Gemini 4 Carbon (High)',
-    'claude-opus-5-5-low            Claude Opus 5.5 (Low)',
+    'gemini-4-carbon-high\tGemini 4 Carbon (High)',
+    'claude-opus-5-5-low\tClaude Opus 5.5 (Low)',
   ].join('\n')
 
   assert.deepEqual(main.parseAgyModels(raw), [

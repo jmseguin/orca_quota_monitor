@@ -48,7 +48,7 @@ export function parseAgyModels(stdout: string): string[] {
     // Strip ANSI / spinner prefixes
     const line = rawLine.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/^[\r\s⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+/, '').trim()
     if (!line || line.startsWith('Fetching available models')) continue
-    const match = line.match(/^([a-z0-9][a-z0-9._-]+)\s{2,}(.+)$/i)
+    const match = line.match(/^([a-z0-9][a-z0-9._-]+)(?:\t|\s{2,})(.+)$/i)
     const displayName = match ? match[2].trim() : line
     if (displayName && !seen.has(displayName)) {
       seen.add(displayName)
