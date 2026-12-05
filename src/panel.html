@@ -329,11 +329,11 @@
               `}
             </g>
             <text x="55" y="55" text-anchor="middle" dominant-baseline="central"
-              fill="${centerColor}" font-size="18" font-weight="700">${Math.round(group.effectivePct)}%</text>
+              fill="${centerColor}" font-size="13.5" font-weight="700">${group.effectivePct.toFixed(2)}%</text>
           </svg>
           <div class="gauge-legend">
-            <span><span class="legend-dot" style="background:${outerColor}"></span>Wk ${wkPct.toFixed(0)}%</span>
-            <span><span class="legend-dot" style="background:${innerColor}"></span>5h ${fhDisabled ? 'Disabled' : fhPct.toFixed(0) + '%'}</span>
+            <span><span class="legend-dot" style="background:${outerColor}"></span>Wk ${wkPct.toFixed(2)}%</span>
+            <span><span class="legend-dot" style="background:${innerColor}"></span>5h ${fhDisabled ? 'Disabled' : fhPct.toFixed(2) + '%'}</span>
           </div>
         </div>
       `;
@@ -360,7 +360,7 @@
       const burnHtml =
         bucket.burnRatePctPerHour !== null && bucket.burnRatePctPerHour !== undefined
           ? `<div class="tile-burn">
-               <span>Burn: ${bucket.burnRatePctPerHour.toFixed(1)}%/hr</span>
+               <span>Burn: ${bucket.burnRatePctPerHour.toFixed(2)}%/hr</span>
                <span>Est. empty: ${bucket.estEmptyInSeconds !== null ? '~' + formatCountdown(bucket.estEmptyInSeconds) : '—'}</span>
              </div>`
           : '';
@@ -433,7 +433,7 @@
         ? burnStats.map((s) => `
             <div class="burn-row">
               <span>${esc(s.model)}</span>
-              <span><strong>${s.avgPctPerHour.toFixed(1)}%/hr</strong> <span class="tile-sub">(${s.samples} samples)</span></span>
+              <span><strong>${s.avgPctPerHour.toFixed(2)}%/hr</strong> <span class="tile-sub">(${s.samples} samples)</span></span>
             </div>
           `).join('')
         : '<div class="tile-sub">Tracking begins automatically as quota changes during sessions.</div>';
