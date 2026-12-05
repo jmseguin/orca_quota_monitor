@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "Monitors Antigravity model quotas (Weekly & 5h) with dual-ring gauges, reset timers, burn-rate runway, and included models.",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.274"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -15,7 +15,11 @@
       {
         "id": "antigravity-quota-monitor",
         "title": "Antigravity Quota Monitor",
-        "icon": "blocks",
+        "icon": {
+          "path": "M10 2h4 M12 14l3-3 M12 6a8 8 0 1 0 0 16a8 8 0 1 0 0 -16",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
         "entry": "src/panel.html",
         "ui": "html"
       }
