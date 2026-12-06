@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -138,6 +139,8 @@ export function buildQuotaSnapshot(params: {
   modelBurnMap: Record<string, StoredModelBurn>
   activeModel: string | null
   policy?: PolicyState
+  policyScope?: 'global' | 'project'
+  focusedWorkspaceName?: string | null
   advisories?: AdvisoryNotice[]
   pausedGroups?: PausedGroup[]
   resetNotices?: string[]
@@ -229,6 +232,8 @@ export function buildQuotaSnapshot(params: {
     modelTiers,
     activeModel: params.activeModel,
     policy,
+    policyScope: params.policyScope ?? 'global',
+    focusedWorkspaceName: params.focusedWorkspaceName ?? null,
     advisories: params.advisories ?? [],
     pausedGroups: params.pausedGroups ?? [],
     resetNotices: params.resetNotices ?? [],
@@ -284,19 +289,70 @@ export default function activate(orca: OrcaWorkerApi): void {
   const workspacePaths = new Map<string, string>()
   const terminalWorkspace = new Map<string, string>()
   let focusedWorkspaceId: string | null = null
+  let focusedWorkspaceName: string | null = null
 
   async function syncWorkspaces(): Promise<void> {
-    if (!orca.host.has('workspace.list')) return
-    try {
-      const res = (await orca.host.call('workspace.list')) as { workspaces?: Array<{ id: string; path: string }> }
-      for (const ws of res?.workspaces ?? []) {
-        if (ws.id && ws.path) workspacePaths.set(ws.id, ws.path)
+    if (orca.host.has('workspace.list')) {
+      try {
+        const res = (await orca.host.call('workspace.list')) as { workspaces?: Array<{ id: string; path: string }> }
+        for (const ws of res?.workspaces ?? []) {
+          if (ws.id && ws.path) workspacePaths.set(ws.id, ws.path)
+        }
+      } catch {
+        // Non-fatal
       }
-    } catch {
-      // Non-fatal
+    }
+    if (!focusedWorkspaceId && orca.host.has('workspace.readContext')) {
+      try {
+        const ctx = (await orca.host.call('workspace.readContext')) as {
+          workspaceId?: string
+          displayName?: string
+        } | null
+        if (ctx?.workspaceId) {
+          focusedWorkspaceId = ctx.workspaceId
+          focusedWorkspaceName = ctx.displayName ?? null
+        }
+      } catch {
+        // Non-fatal
+      }
     }
   }
   void syncWorkspaces()
+
+  async function resolveFocusedPolicy(): Promise<{
+    globalPolicy: PolicyState
+    effectivePolicy: PolicyState
+    policyScope: 'global' | 'project'
+    wsPath: string | undefined
+  }> {
+    const globalPolicy = await readPolicy()
+    const wsPath = focusedWorkspaceId ? workspacePaths.get(focusedWorkspaceId) : undefined
+    const hasProjectFile = Boolean(wsPath && existsSync(join(wsPath, '.agents', 'quota-policy.json')))
+    const effectivePolicy = readProjectPolicy(wsPath, globalPolicy)
+    return {
+      globalPolicy,
+      effectivePolicy,
+      policyScope: hasProjectFile ? 'project' : 'global',
+      wsPath,
+    }
+  }
+
+  async function pushFocusedPolicyUpdate(): Promise<void> {
+    if (!lastSnapshot) return
+    const { effectivePolicy, policyScope } = await resolveFocusedPolicy()
+    const updatedGroups = lastSnapshot.groups.map((g) => ({
+      ...g,
+      status: statusForPct(g.effectivePct, effectivePolicy.warningThresholdPct, effectivePolicy.dangerThresholdPct),
+    }))
+    lastSnapshot = {
+      ...lastSnapshot,
+      groups: updatedGroups,
+      policy: effectivePolicy,
+      policyScope,
+      focusedWorkspaceName,
+    }
+    orca.panels.post('quota.updated', lastSnapshot)
+  }
 
   function recordAdvisory(notice: AdvisoryNotice): void {
     advisories.unshift(notice)
@@ -345,7 +401,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (refreshInFlight) return refreshInFlight
     refreshInFlight = (async () => {
       const nowMs = Date.now()
-      const policy = await readPolicy()
+      const { effectivePolicy: policy, policyScope } = await resolveFocusedPolicy()
       try {
         const [usageRaw, allModels] = await Promise.all([
           runAgyCommand(['usage', '--json']),
@@ -402,6 +458,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           modelBurnMap,
           activeModel,
           policy,
+          policyScope,
+          focusedWorkspaceName,
           advisories: [...advisories],
           pausedGroups: [...pausedGroups],
           resetNotices: [...resetNotices],
@@ -466,10 +524,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.events.on('workspace.changed', (payload) => {
-    const wsId = payload?.context?.workspaceId
-    if (wsId) {
-      focusedWorkspaceId = wsId
-      if (!workspacePaths.has(wsId)) void syncWorkspaces()
+    const wsId = payload?.context?.workspaceId ?? null
+    focusedWorkspaceId = wsId
+    focusedWorkspaceName = payload?.context?.displayName ?? null
+    if (wsId && !workspacePaths.has(wsId)) {
+      void syncWorkspaces().then(() => pushFocusedPolicyUpdate())
+    } else {
+      void pushFocusedPolicyUpdate()
     }
   })
 
@@ -527,22 +588,29 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('quota.refresh', async () => refresh())
 
   orca.panels.handle('quota.setPolicy', async (input) => {
-    const current = await readPolicy()
+    const { globalPolicy, effectivePolicy, policyScope, wsPath } = await resolveFocusedPolicy()
+    const base = policyScope === 'project' ? effectivePolicy : globalPolicy
     const nextMode: EnforcementMode =
       input.enforcementMode === 'auto' || input.enforcementMode === 'advise' || input.enforcementMode === 'off'
         ? input.enforcementMode
-        : current.enforcementMode
-    await orca.settings.set('enforcementMode', nextMode)
-    if (typeof input.warningThresholdPct === 'number') {
-      await orca.settings.set('warningThresholdPct', input.warningThresholdPct)
+        : base.enforcementMode
+    const nextPolicy: PolicyState = {
+      enforcementMode: nextMode,
+      warningThresholdPct:
+        typeof input.warningThresholdPct === 'number' ? input.warningThresholdPct : base.warningThresholdPct,
+      dangerThresholdPct:
+        typeof input.dangerThresholdPct === 'number' ? input.dangerThresholdPct : base.dangerThresholdPct,
     }
-    if (typeof input.dangerThresholdPct === 'number') {
-      await orca.settings.set('dangerThresholdPct', input.dangerThresholdPct)
+    if (policyScope === 'project' && wsPath) {
+      const target = join(wsPath, '.agents', 'quota-policy.json')
+      await writeFile(target, JSON.stringify(nextPolicy, null, 2) + '\n', 'utf8')
+    } else {
+      await orca.settings.set('enforcementMode', nextPolicy.enforcementMode)
+      await orca.settings.set('warningThresholdPct', nextPolicy.warningThresholdPct)
+      await orca.settings.set('dangerThresholdPct', nextPolicy.dangerThresholdPct)
     }
-    const updatedPolicy = await readPolicy()
     if (lastSnapshot) {
-      lastSnapshot = { ...lastSnapshot, policy: updatedPolicy }
-      orca.panels.post('quota.updated', lastSnapshot)
+      await pushFocusedPolicyUpdate()
       return lastSnapshot
     }
     return refresh()

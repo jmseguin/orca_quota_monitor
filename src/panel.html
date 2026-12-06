@@ -303,8 +303,8 @@
   </div>
   <div class="policy-bar">
     <div>
-      <div style="font-weight:600;font-size:11px">Hook Policy</div>
-      <div class="policy-desc" id="policy-desc">Advise: warns &amp; recommends</div>
+      <div style="font-weight:600;font-size:11px" id="policy-title">Hook Policy</div>
+      <div class="policy-desc" id="policy-desc">Off globally (per-project file applies)</div>
     </div>
     <div class="segmented" role="group" aria-label="Hook enforcement mode">
       <button class="seg-btn active" id="policy-off" type="button" data-policy="off">Off</button>
@@ -466,15 +466,19 @@
       updatedEl.textContent = `Updated ${new Date(snap.updatedAt).toLocaleTimeString()}`;
 
       const mode = (snap.policy && snap.policy.enforcementMode) || 'off';
+      const scope = snap.policyScope || 'global';
+      const wsName = snap.focusedWorkspaceName;
+      document.getElementById('policy-title').textContent =
+        scope === 'project' && wsName ? `Hook Policy · ${wsName}` : 'Hook Policy · Global';
       document.getElementById('policy-off').classList.toggle('active', mode === 'off');
       document.getElementById('policy-advise').classList.toggle('active', mode === 'advise');
       document.getElementById('policy-auto').classList.toggle('active', mode === 'auto');
       document.getElementById('policy-desc').textContent =
         mode === 'auto'
-          ? 'Auto: step-down & pause ≤5%'
+          ? `Auto (${scope}): step-down & pause ≤5%`
           : mode === 'advise'
-            ? 'Advise: warns & recommends'
-            : 'Off globally (per-project file applies)';
+            ? `Advise (${scope}): warns & recommends`
+            : `Off (${scope}): hooks disabled`;
 
       const noticeBox = document.getElementById('notice-box');
       const noticeParts = [];

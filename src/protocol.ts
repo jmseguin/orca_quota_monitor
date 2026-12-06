@@ -84,6 +84,8 @@ export interface QuotaSnapshot {
   modelTiers: ModelTierEntry[]
   activeModel: string | null
   policy: PolicyState
+  policyScope?: 'global' | 'project'
+  focusedWorkspaceName?: string | null
   advisories: AdvisoryNotice[]
   pausedGroups: PausedGroup[]
   resetNotices: string[]
