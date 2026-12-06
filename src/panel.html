@@ -307,7 +307,8 @@
       <div class="policy-desc" id="policy-desc">Advise: warns &amp; recommends</div>
     </div>
     <div class="segmented" role="group" aria-label="Hook enforcement mode">
-      <button class="seg-btn active" id="policy-advise" type="button" data-policy="advise">Advise</button>
+      <button class="seg-btn active" id="policy-off" type="button" data-policy="off">Off</button>
+      <button class="seg-btn" id="policy-advise" type="button" data-policy="advise">Advise</button>
       <button class="seg-btn" id="policy-auto" type="button" data-policy="auto">Auto</button>
     </div>
   </div>
@@ -464,11 +465,16 @@
       if (!snap) return;
       updatedEl.textContent = `Updated ${new Date(snap.updatedAt).toLocaleTimeString()}`;
 
-      const mode = (snap.policy && snap.policy.enforcementMode) || 'advise';
+      const mode = (snap.policy && snap.policy.enforcementMode) || 'off';
+      document.getElementById('policy-off').classList.toggle('active', mode === 'off');
       document.getElementById('policy-advise').classList.toggle('active', mode === 'advise');
       document.getElementById('policy-auto').classList.toggle('active', mode === 'auto');
       document.getElementById('policy-desc').textContent =
-        mode === 'auto' ? 'Auto: step-down & pause ≤5%' : 'Advise: warns & recommends';
+        mode === 'auto'
+          ? 'Auto: step-down & pause ≤5%'
+          : mode === 'advise'
+            ? 'Advise: warns & recommends'
+            : 'Off globally (per-project file applies)';
 
       const noticeBox = document.getElementById('notice-box');
       const noticeParts = [];
@@ -597,7 +603,7 @@
       btn.addEventListener('click', async () => {
         if (!window.orca || !window.orca.plugin) return;
         const mode = btn.getAttribute('data-policy');
-        if (mode !== 'advise' && mode !== 'auto') return;
+        if (mode !== 'off' && mode !== 'advise' && mode !== 'auto') return;
         state.snapshot = await window.orca.plugin.request('quota.setPolicy', { enforcementMode: mode });
         render();
       });

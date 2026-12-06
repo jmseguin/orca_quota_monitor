@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { evaluateLaunchHook, evaluatePromptHook } from './hooks'
+import { evaluateLaunchHook, evaluatePromptHook, readProjectPolicy } from './hooks'
 import type {
   AdvisoryNotice,
   BucketQuota,
@@ -145,7 +145,7 @@ export function buildQuotaSnapshot(params: {
 }): QuotaSnapshot {
   const nowMs = params.nowMs ?? Date.now()
   const policy: PolicyState = params.policy ?? {
-    enforcementMode: 'advise',
+    enforcementMode: 'off',
     warningThresholdPct: 20,
     dangerThresholdPct: 5,
   }
@@ -281,6 +281,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   const advisories: AdvisoryNotice[] = []
   let pausedGroups: PausedGroup[] = []
   const resetNotices: string[] = []
+  const workspacePaths = new Map<string, string>()
+  const terminalWorkspace = new Map<string, string>()
+  let focusedWorkspaceId: string | null = null
+
+  async function syncWorkspaces(): Promise<void> {
+    if (!orca.host.has('workspace.list')) return
+    try {
+      const res = (await orca.host.call('workspace.list')) as { workspaces?: Array<{ id: string; path: string }> }
+      for (const ws of res?.workspaces ?? []) {
+        if (ws.id && ws.path) workspacePaths.set(ws.id, ws.path)
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+  void syncWorkspaces()
 
   function recordAdvisory(notice: AdvisoryNotice): void {
     advisories.unshift(notice)
@@ -296,13 +312,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       const modeRaw = await orca.settings.get('enforcementMode')
       const warnRaw = await orca.settings.get('warningThresholdPct')
       const dangerRaw = await orca.settings.get('dangerThresholdPct')
+      const mode: EnforcementMode =
+        modeRaw === 'auto' || modeRaw === 'advise' || modeRaw === 'off' ? modeRaw : 'off'
       return {
-        enforcementMode: modeRaw === 'auto' ? 'auto' : 'advise',
+        enforcementMode: mode,
         warningThresholdPct: typeof warnRaw === 'number' ? warnRaw : 20,
         dangerThresholdPct: typeof dangerRaw === 'number' ? dangerRaw : 5,
       }
     } catch {
-      return { enforcementMode: 'advise', warningThresholdPct: 20, dangerThresholdPct: 5 }
+      return { enforcementMode: 'off', warningThresholdPct: 20, dangerThresholdPct: 5 }
     }
   }
 
@@ -447,8 +465,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.events.on('workspace.changed', (payload) => {
+    const wsId = payload?.context?.workspaceId
+    if (wsId) {
+      focusedWorkspaceId = wsId
+      if (!workspacePaths.has(wsId)) void syncWorkspaces()
+    }
+  })
+
   orca.hooks.on('agent.launch.before', async (event, next) => {
-    const decision = evaluateLaunchHook(lastSnapshot, event)
+    if (event.terminalId && event.workspaceId) {
+      terminalWorkspace.set(event.terminalId, event.workspaceId)
+    }
+    if (event.workspaceId && !workspacePaths.has(event.workspaceId)) {
+      await syncWorkspaces()
+    }
+    const wsPath = event.workspaceId ? workspacePaths.get(event.workspaceId) : undefined
+    const effectivePolicy = lastSnapshot ? readProjectPolicy(wsPath, lastSnapshot.policy) : undefined
+    const decision = evaluateLaunchHook(lastSnapshot, event, undefined, effectivePolicy)
     if (decision.kind === 'pass') return next(event)
     if (decision.kind === 'advise') {
       orca.log(`[launch advise] ${decision.advisory.message}`)
@@ -470,7 +504,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.hooks.on('agent.prompt.before', (event, next) => {
-    const decision = evaluatePromptHook(lastSnapshot, event)
+    const wsId = terminalWorkspace.get(event.terminalId) ?? focusedWorkspaceId
+    const wsPath = wsId ? workspacePaths.get(wsId) : undefined
+    const effectivePolicy = lastSnapshot ? readProjectPolicy(wsPath, lastSnapshot.policy) : undefined
+    const decision = evaluatePromptHook(lastSnapshot, event, undefined, effectivePolicy)
     if (decision.kind === 'pass') return next(event)
     if (decision.kind === 'rewrite') {
       return next({ ...event, prompt: decision.prompt })
@@ -491,7 +528,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('quota.setPolicy', async (input) => {
     const current = await readPolicy()
-    const nextMode: EnforcementMode = input.enforcementMode === 'auto' ? 'auto' : input.enforcementMode === 'advise' ? 'advise' : current.enforcementMode
+    const nextMode: EnforcementMode =
+      input.enforcementMode === 'auto' || input.enforcementMode === 'advise' || input.enforcementMode === 'off'
+        ? input.enforcementMode
+        : current.enforcementMode
     await orca.settings.set('enforcementMode', nextMode)
     if (typeof input.warningThresholdPct === 'number') {
       await orca.settings.set('warningThresholdPct', input.warningThresholdPct)
@@ -519,7 +559,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.commands.register('quota.togglePolicy', async () => {
     const current = await readPolicy()
-    const nextMode: EnforcementMode = current.enforcementMode === 'advise' ? 'auto' : 'advise'
+    const nextMode: EnforcementMode =
+      current.enforcementMode === 'off' ? 'advise' : current.enforcementMode === 'advise' ? 'auto' : 'off'
     await orca.settings.set('enforcementMode', nextMode)
     if (lastSnapshot) {
       lastSnapshot = { ...lastSnapshot, policy: { ...current, enforcementMode: nextMode } }

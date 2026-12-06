@@ -33,6 +33,9 @@
     "events": [
       {
         "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
       }
     ],
     "hooks": [
@@ -49,11 +52,12 @@
       {
         "key": "enforcementMode",
         "title": "Quota Enforcement Mode",
-        "description": "Advise warns and injects tier guidance; Auto also steps down models in Warning and pauses automated launches/prompts at Danger.",
+        "description": "Off disables hooks globally (per-project .agents/quota-policy.json still applies); Advise warns & recommends; Auto steps down in Warning and pauses at Danger.",
         "type": "string",
-        "default": "advise",
-        "enum": ["advise", "auto"],
+        "default": "off",
+        "enum": ["off", "advise", "auto"],
         "enumLabels": [
+          "Off (disabled globally; allow per-project)",
           "Advise (warn & recommend)",
           "Auto (step-down & pause at Danger)"
         ]
@@ -87,6 +91,9 @@
     },
     {
       "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
     }
   ]
 }

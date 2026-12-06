@@ -1,11 +1,37 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type {
   AdvisoryNotice,
   BurnTier,
+  EnforcementMode,
   GroupQuota,
   PausedGroup,
+  PolicyState,
   QuotaSnapshot,
 } from './protocol'
 import { classifyModelGroup, defaultTierForModel, selectModel, shouldStepDownGroup, stepDownTier } from './tiers'
+
+export function readProjectPolicy(workspacePath: string | null | undefined, fallback: PolicyState): PolicyState {
+  if (!workspacePath) return fallback
+  const file = join(workspacePath, '.agents', 'quota-policy.json')
+  if (!existsSync(file)) return fallback
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<PolicyState>
+    const mode: EnforcementMode =
+      raw.enforcementMode === 'auto' || raw.enforcementMode === 'advise' || raw.enforcementMode === 'off'
+        ? raw.enforcementMode
+        : fallback.enforcementMode
+    return {
+      enforcementMode: mode,
+      warningThresholdPct:
+        typeof raw.warningThresholdPct === 'number' ? raw.warningThresholdPct : fallback.warningThresholdPct,
+      dangerThresholdPct:
+        typeof raw.dangerThresholdPct === 'number' ? raw.dangerThresholdPct : fallback.dangerThresholdPct,
+    }
+  } catch {
+    return fallback
+  }
+}
 
 export interface LaunchEventInput {
   agent: string
@@ -72,16 +98,17 @@ export function evaluateLaunchHook(
   snapshot: QuotaSnapshot | null,
   event: LaunchEventInput,
   nowIso: string = new Date().toISOString(),
+  policyOverride?: PolicyState | null,
 ): LaunchDecision {
   if (!snapshot || snapshot.groups.length === 0) return { kind: 'pass' }
+  const mode = (policyOverride ?? snapshot.policy).enforcementMode
+  if (mode === 'off') return { kind: 'pass' }
   if (!isAntigravityAgent(event.agent, event.command)) return { kind: 'pass' }
 
   const explicitModel = extractModelFromCommand(event.command)
   const targetGroupKey = explicitModel ? classifyModelGroup(explicitModel) : 'gemini'
   const group = findGroup(snapshot.groups, targetGroupKey) ?? snapshot.groups[0]
   if (!group) return { kind: 'pass' }
-
-  const mode = snapshot.policy.enforcementMode
 
   if (group.status === 'Danger') {
     const resetHint = formatResetHint(group)
@@ -137,13 +164,16 @@ export function evaluatePromptHook(
   snapshot: QuotaSnapshot | null,
   event: PromptEventInput,
   nowIso: string = new Date().toISOString(),
+  policyOverride?: PolicyState | null,
 ): PromptDecision {
   if (!snapshot || snapshot.groups.length === 0) return { kind: 'pass' }
+  const mode = (policyOverride ?? snapshot.policy).enforcementMode
+  if (mode === 'off') return { kind: 'pass' }
   if (!isAntigravityAgent(event.agent)) return { kind: 'pass' }
   if (event.inputKind === 'driving') return { kind: 'pass' }
 
   const gemGroup = findGroup(snapshot.groups, 'gemini')
-  if (snapshot.policy.enforcementMode === 'auto' && gemGroup?.status === 'Danger') {
+  if (mode === 'auto' && gemGroup?.status === 'Danger') {
     const resetHint = formatResetHint(gemGroup)
     const msg = `Quota Danger (${gemGroup.effectivePct.toFixed(2)}%) for ${gemGroup.name}; resets in ${resetHint}.`
     return {

@@ -1,5 +1,5 @@
 export type StatusLevel = 'Normal' | 'Warning' | 'Danger'
-export type EnforcementMode = 'advise' | 'auto'
+export type EnforcementMode = 'off' | 'advise' | 'auto'
 export type BurnTier = 'low' | 'medium' | 'high'
 
 export interface BucketQuota {

@@ -1,5 +1,14 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { evaluateLaunchHook, evaluatePromptHook, extractModelFromCommand, rewriteModelInCommand } from './hooks'
+import {
+  evaluateLaunchHook,
+  evaluatePromptHook,
+  extractModelFromCommand,
+  readProjectPolicy,
+  rewriteModelInCommand,
+} from './hooks'
 import { calibrateModelTiers, roleToTier, selectModel } from './tiers'
 import * as main from './worker'
 
@@ -170,6 +179,25 @@ test('launch and prompt hooks respect Antigravity filter and advise vs auto mode
     evaluatePromptHook(dangerAutoSnap, { agent: 'antigravity', prompt: 'run', inputKind: 'orchestration' }).kind,
     'deny',
   )
+
+  // Off mode passes through untouched unless overridden by project policy
+  const dangerOffSnap = { ...dangerAutoSnap, policy: { ...dangerAutoSnap.policy, enforcementMode: 'off' as const } }
+  assert.equal(evaluateLaunchHook(dangerOffSnap, { agent: 'antigravity', command: 'agy' }).kind, 'pass')
+  assert.equal(evaluatePromptHook(dangerOffSnap, { agent: 'antigravity', prompt: 'run', inputKind: 'orchestration' }).kind, 'pass')
+
+  const tmpWs = mkdtempSync(join(tmpdir(), 'quota-ws-'))
+  try {
+    mkdirSync(join(tmpWs, '.agents'), { recursive: true })
+    writeFileSync(join(tmpWs, '.agents', 'quota-policy.json'), JSON.stringify({ enforcementMode: 'auto' }))
+    const projectPolicy = readProjectPolicy(tmpWs, dangerOffSnap.policy)
+    assert.equal(projectPolicy.enforcementMode, 'auto')
+    assert.equal(
+      evaluateLaunchHook(dangerOffSnap, { agent: 'antigravity', command: 'agy' }, undefined, projectPolicy).kind,
+      'deny',
+    )
+  } finally {
+    rmSync(tmpWs, { recursive: true, force: true })
+  }
 
   // Advise mode never blocks, and prompt hook injects [Quota Context]
   const dangerAdviseSnap = { ...dangerAutoSnap, policy: { ...dangerAutoSnap.policy, enforcementMode: 'advise' as const } }
