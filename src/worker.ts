@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -589,25 +589,32 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('quota.setPolicy', async (input) => {
     const { globalPolicy, effectivePolicy, policyScope, wsPath } = await resolveFocusedPolicy()
-    const base = policyScope === 'project' ? effectivePolicy : globalPolicy
-    const nextMode: EnforcementMode =
-      input.enforcementMode === 'auto' || input.enforcementMode === 'advise' || input.enforcementMode === 'off'
-        ? input.enforcementMode
-        : base.enforcementMode
-    const nextPolicy: PolicyState = {
-      enforcementMode: nextMode,
-      warningThresholdPct:
-        typeof input.warningThresholdPct === 'number' ? input.warningThresholdPct : base.warningThresholdPct,
-      dangerThresholdPct:
-        typeof input.dangerThresholdPct === 'number' ? input.dangerThresholdPct : base.dangerThresholdPct,
-    }
-    if (policyScope === 'project' && wsPath) {
-      const target = join(wsPath, '.agents', 'quota-policy.json')
-      await writeFile(target, JSON.stringify(nextPolicy, null, 2) + '\n', 'utf8')
+    if (input.enforcementMode === 'default') {
+      if (wsPath) {
+        await rm(join(wsPath, '.agents', 'quota-policy.json'), { force: true })
+      }
     } else {
-      await orca.settings.set('enforcementMode', nextPolicy.enforcementMode)
-      await orca.settings.set('warningThresholdPct', nextPolicy.warningThresholdPct)
-      await orca.settings.set('dangerThresholdPct', nextPolicy.dangerThresholdPct)
+      const base = policyScope === 'project' ? effectivePolicy : globalPolicy
+      const nextMode: EnforcementMode =
+        input.enforcementMode === 'auto' || input.enforcementMode === 'advise' || input.enforcementMode === 'off'
+          ? input.enforcementMode
+          : base.enforcementMode
+      const nextPolicy: PolicyState = {
+        enforcementMode: nextMode,
+        warningThresholdPct:
+          typeof input.warningThresholdPct === 'number' ? input.warningThresholdPct : base.warningThresholdPct,
+        dangerThresholdPct:
+          typeof input.dangerThresholdPct === 'number' ? input.dangerThresholdPct : base.dangerThresholdPct,
+      }
+      if (wsPath) {
+        const dir = join(wsPath, '.agents')
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, 'quota-policy.json'), JSON.stringify(nextPolicy, null, 2) + '\n', 'utf8')
+      } else {
+        await orca.settings.set('enforcementMode', nextPolicy.enforcementMode)
+        await orca.settings.set('warningThresholdPct', nextPolicy.warningThresholdPct)
+        await orca.settings.set('dangerThresholdPct', nextPolicy.dangerThresholdPct)
+      }
     }
     if (lastSnapshot) {
       await pushFocusedPolicyUpdate()

@@ -98,7 +98,10 @@ declare module 'orca' {
   interface PluginRequests {
     'quota.get': { output: QuotaSnapshot }
     'quota.refresh': { output: QuotaSnapshot }
-    'quota.setPolicy': { input: Partial<PolicyState>; output: QuotaSnapshot }
+    'quota.setPolicy': {
+      input: Partial<Omit<PolicyState, 'enforcementMode'>> & { enforcementMode?: EnforcementMode | 'default' }
+      output: QuotaSnapshot
+    }
     'quota.selectModel': { input: SelectModelInput; output: SelectModelResult }
   }
   interface PluginPanelEvents {

@@ -307,7 +307,8 @@
       <div class="policy-desc" id="policy-desc">Off globally (per-project file applies)</div>
     </div>
     <div class="segmented" role="group" aria-label="Hook enforcement mode">
-      <button class="seg-btn active" id="policy-off" type="button" data-policy="off">Off</button>
+      <button class="seg-btn active" id="policy-default" type="button" data-policy="default">Default</button>
+      <button class="seg-btn" id="policy-off" type="button" data-policy="off">Off</button>
       <button class="seg-btn" id="policy-advise" type="button" data-policy="advise">Advise</button>
       <button class="seg-btn" id="policy-auto" type="button" data-policy="auto">Auto</button>
     </div>
@@ -468,17 +469,21 @@
       const mode = (snap.policy && snap.policy.enforcementMode) || 'off';
       const scope = snap.policyScope || 'global';
       const wsName = snap.focusedWorkspaceName;
+      const modeLabel = mode.charAt(0).toUpperCase() + mode.slice(1);
       document.getElementById('policy-title').textContent =
-        scope === 'project' && wsName ? `Hook Policy · ${wsName}` : 'Hook Policy · Global';
-      document.getElementById('policy-off').classList.toggle('active', mode === 'off');
-      document.getElementById('policy-advise').classList.toggle('active', mode === 'advise');
-      document.getElementById('policy-auto').classList.toggle('active', mode === 'auto');
+        wsName ? `Hook Policy · ${wsName}` : 'Hook Policy';
+      document.getElementById('policy-default').classList.toggle('active', scope === 'global');
+      document.getElementById('policy-off').classList.toggle('active', scope === 'project' && mode === 'off');
+      document.getElementById('policy-advise').classList.toggle('active', scope === 'project' && mode === 'advise');
+      document.getElementById('policy-auto').classList.toggle('active', scope === 'project' && mode === 'auto');
       document.getElementById('policy-desc').textContent =
-        mode === 'auto'
-          ? `Auto (${scope}): step-down & pause ≤5%`
-          : mode === 'advise'
-            ? `Advise (${scope}): warns & recommends`
-            : `Off (${scope}): hooks disabled`;
+        scope === 'global'
+          ? `Default → Global (${modeLabel})`
+          : mode === 'auto'
+            ? 'Project override: step-down & pause ≤5%'
+            : mode === 'advise'
+              ? 'Project override: warns & recommends'
+              : 'Project override: hooks disabled';
 
       const noticeBox = document.getElementById('notice-box');
       const noticeParts = [];
@@ -607,7 +612,7 @@
       btn.addEventListener('click', async () => {
         if (!window.orca || !window.orca.plugin) return;
         const mode = btn.getAttribute('data-policy');
-        if (mode !== 'off' && mode !== 'advise' && mode !== 'auto') return;
+        if (mode !== 'default' && mode !== 'off' && mode !== 'advise' && mode !== 'auto') return;
         state.snapshot = await window.orca.plugin.request('quota.setPolicy', { enforcementMode: mode });
         render();
       });
