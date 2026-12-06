@@ -190,7 +190,7 @@ export function evaluatePromptHook(
   const statusSummary = snapshot.groups
     .map((g) => `${g.name}: ${g.status} (${g.effectivePct.toFixed(2)}%)`)
     .join(' | ')
-  const tierLine = `Recommended subagent tiers -> low: ${lowPick.selectedModel ?? 'none'}, medium: ${medPick.selectedModel ?? 'none'}, high: ${highPick.selectedModel ?? 'none'}`
+  const tierLine = `Recommended models (primary & subagents) -> low: ${lowPick.selectedModel ?? 'none'}, medium: ${medPick.selectedModel ?? 'none'}, high: ${highPick.selectedModel ?? 'none'}`
   const footer = `\n\n[Quota Context] ${statusSummary}\n${tierLine}`
 
   if (event.prompt.includes('[Quota Context]')) return { kind: 'pass' }
