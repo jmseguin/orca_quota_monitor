@@ -1,4 +1,6 @@
 export type StatusLevel = 'Normal' | 'Warning' | 'Danger'
+export type EnforcementMode = 'advise' | 'auto'
+export type BurnTier = 'low' | 'medium' | 'high'
 
 export interface BucketQuota {
   id: string
@@ -29,11 +31,62 @@ export interface ModelBurnStat {
   totalMinutes: number
 }
 
+export interface ModelTierEntry {
+  modelId: string
+  displayName: string
+  group: 'gemini' | 'other'
+  tier: BurnTier
+  source: 'observed' | 'default'
+  avgPctPerHour: number | null
+  samples: number
+}
+
+export interface PolicyState {
+  enforcementMode: EnforcementMode
+  warningThresholdPct: number
+  dangerThresholdPct: number
+}
+
+export interface AdvisoryNotice {
+  ts: string
+  hook: 'agent.launch.before' | 'agent.prompt.before'
+  action: 'advised' | 'downgraded' | 'paused'
+  message: string
+}
+
+export interface PausedGroup {
+  groupId: string
+  name: string
+  resetTime: string | null
+}
+
+export interface SelectModelInput {
+  role?: string
+  tier?: BurnTier
+  preferredGroup?: 'gemini' | 'other'
+  allowDowngrade?: boolean
+}
+
+export interface SelectModelResult {
+  selectedModel: string | null
+  displayName: string | null
+  group: 'gemini' | 'other' | null
+  requestedTier: BurnTier
+  effectiveTier: BurnTier | null
+  downgradedReason: string | null
+  exhausted: boolean
+}
+
 export interface QuotaSnapshot {
   updatedAt: string
   groups: GroupQuota[]
   modelBurnStats: ModelBurnStat[]
+  modelTiers: ModelTierEntry[]
   activeModel: string | null
+  policy: PolicyState
+  advisories: AdvisoryNotice[]
+  pausedGroups: PausedGroup[]
+  resetNotices: string[]
   error: string | null
 }
 
@@ -43,8 +96,11 @@ declare module 'orca' {
   interface PluginRequests {
     'quota.get': { output: QuotaSnapshot }
     'quota.refresh': { output: QuotaSnapshot }
+    'quota.setPolicy': { input: Partial<PolicyState>; output: QuotaSnapshot }
+    'quota.selectModel': { input: SelectModelInput; output: SelectModelResult }
   }
   interface PluginPanelEvents {
     'quota.updated': QuotaSnapshot
+    'quota.resetDetected': { groupId: string; name: string }
   }
 }

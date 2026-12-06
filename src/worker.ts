@@ -1,21 +1,33 @@
 import { execFile } from 'node:child_process'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { evaluateLaunchHook, evaluatePromptHook } from './hooks'
 import type {
+  AdvisoryNotice,
   BucketQuota,
+  EnforcementMode,
   GroupQuota,
   ModelBurnStat,
+  PausedGroup,
+  PolicyState,
   QuotaSnapshot,
   StatusLevel,
 } from './protocol'
+import { calibrateModelTiers, classifyModelGroup, selectModel, type ParsedModelItem } from './tiers'
 
 const execFileAsync = promisify(execFile)
 
 const HISTORY_KEY = 'quota_history_v1'
 const MODEL_BURN_KEY = 'model_burn_stats_v1'
+const PAUSED_GROUPS_KEY = 'paused_groups_v1'
 const MAX_HISTORY_POINTS = 500
+const MAX_ADVISORIES = 10
 const POLL_INTERVAL_MS = 60_000
 const MODELS_CACHE_MS = 10 * 60_000
+const DEFAULT_BURN_MIRROR_PATH = join(homedir(), '.cache', 'antigravity-quota-monitor', 'burn-stats.json')
 
 export interface HistoryPoint {
   ts: number
@@ -28,9 +40,9 @@ interface StoredModelBurn {
   samples: number
 }
 
-export function statusForPct(pct: number): StatusLevel {
-  if (pct > 20) return 'Normal'
-  if (pct > 5) return 'Warning'
+export function statusForPct(pct: number, warningPct = 20, dangerPct = 5): StatusLevel {
+  if (pct > warningPct) return 'Normal'
+  if (pct > dangerPct) return 'Warning'
   return 'Danger'
 }
 
@@ -41,30 +53,28 @@ export function parseResetSeconds(resetTime: string | null | undefined, nowMs: n
   return Math.max(0, Math.round((parsed - nowMs) / 1000))
 }
 
-export function parseAgyModels(stdout: string): string[] {
-  const models: string[] = []
+export function parseAgyModelItems(stdout: string): ParsedModelItem[] {
+  const items: ParsedModelItem[] = []
   const seen = new Set<string>()
   for (const rawLine of stdout.split(/\r?\n/)) {
-    // Strip ANSI / spinner prefixes
     const line = rawLine.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/^[\r\s⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+/, '').trim()
     if (!line || line.startsWith('Fetching available models')) continue
     const match = line.match(/^([a-z0-9][a-z0-9._-]+)(?:\t|\s{2,})(.+)$/i)
+    const id = match ? match[1].trim() : line
     const displayName = match ? match[2].trim() : line
     if (displayName && !seen.has(displayName)) {
       seen.add(displayName)
-      models.push(displayName)
+      items.push({ id, displayName })
     }
   }
-  return models
+  return items
 }
 
-function classifyModelGroup(modelName: string): 'gemini' | 'other' {
-  const lower = modelName.toLowerCase()
-  if (lower.includes('gemini') || lower.includes('orchestrator')) return 'gemini'
-  return 'other'
+export function parseAgyModels(stdout: string): string[] {
+  return parseAgyModelItems(stdout).map((m) => m.displayName)
 }
 
-function parseDescriptionModels(description: string | undefined): string[] {
+function parseDescriptionModels(description: string | undefined): ParsedModelItem[] {
   if (!description) return []
   const idx = description.indexOf(':')
   if (idx === -1) return []
@@ -73,6 +83,7 @@ function parseDescriptionModels(description: string | undefined): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
+    .map((name) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), displayName: name }))
 }
 
 export function computeBurnRate(
@@ -92,7 +103,6 @@ export function computeBurnRate(
     const dtHours = (curr.ts - prev.ts) / 3_600_000
     if (dtHours <= 0) continue
     const delta = prev.buckets[bucketId] - curr.buckets[bucketId]
-    // Ignore quota resets where remaining percentage jumps up
     if (delta >= 0) {
       dropped += delta
       elapsedHours += dtHours
@@ -123,18 +133,31 @@ export interface RawAgyUsage {
 
 export function buildQuotaSnapshot(params: {
   usage: RawAgyUsage
-  allModels: string[]
+  allModels: Array<string | ParsedModelItem>
   history: HistoryPoint[]
   modelBurnMap: Record<string, StoredModelBurn>
   activeModel: string | null
+  policy?: PolicyState
+  advisories?: AdvisoryNotice[]
+  pausedGroups?: PausedGroup[]
+  resetNotices?: string[]
   nowMs?: number
 }): QuotaSnapshot {
   const nowMs = params.nowMs ?? Date.now()
+  const policy: PolicyState = params.policy ?? {
+    enforcementMode: 'advise',
+    warningThresholdPct: 20,
+    dangerThresholdPct: 5,
+  }
   const rawGroups = params.usage.command?.data?.groups ?? []
+  const normalizedModels: ParsedModelItem[] = params.allModels.map((m) =>
+    typeof m === 'string' ? { id: m, displayName: m } : m,
+  )
 
-  const geminiModels = params.allModels.filter((m) => classifyModelGroup(m) === 'gemini')
-  const otherModels = params.allModels.filter((m) => classifyModelGroup(m) === 'other')
+  const geminiModels = normalizedModels.filter((m) => classifyModelGroup(`${m.id} ${m.displayName}`) === 'gemini')
+  const otherModels = normalizedModels.filter((m) => classifyModelGroup(`${m.id} ${m.displayName}`) === 'other')
 
+  const fallbackDescItems: ParsedModelItem[] = []
   const groups: GroupQuota[] = rawGroups.map((g, idx) => {
     const isGemini = g.name.toLowerCase().includes('gemini')
     const buckets: BucketQuota[] = (g.buckets ?? []).map((b) => {
@@ -161,27 +184,28 @@ export function buildQuotaSnapshot(params: {
 
     const weekly = buckets.find((b) => b.window === 'weekly') ?? null
     const fiveHour = buckets.find((b) => b.window === '5h') ?? null
-
     const activePcts = buckets.filter((b) => !b.disabled).map((b) => b.remainingPct)
     const effectivePct =
       activePcts.length > 0 ? Math.min(...activePcts) : weekly?.remainingPct ?? fiveHour?.remainingPct ?? 0
 
-    const groupModels = isGemini
+    const descItems = parseDescriptionModels(g.description)
+    const groupItems = isGemini
       ? geminiModels.length > 0
         ? geminiModels
-        : parseDescriptionModels(g.description)
+        : descItems
       : otherModels.length > 0
         ? otherModels
-        : parseDescriptionModels(g.description)
+        : descItems
+    if (normalizedModels.length === 0) fallbackDescItems.push(...groupItems)
 
     return {
       id: isGemini ? 'gemini' : `group-${idx}`,
       name: g.name,
-      status: statusForPct(effectivePct),
+      status: statusForPct(effectivePct, policy.warningThresholdPct, policy.dangerThresholdPct),
       effectivePct,
       weekly,
       fiveHour,
-      models: groupModels,
+      models: groupItems.map((m) => m.displayName),
     }
   })
 
@@ -195,12 +219,36 @@ export function buildQuotaSnapshot(params: {
     }))
     .sort((a, b) => b.avgPctPerHour - a.avgPctPerHour)
 
+  const tierInput = normalizedModels.length > 0 ? normalizedModels : fallbackDescItems
+  const modelTiers = calibrateModelTiers(tierInput, modelBurnStats)
+
   return {
     updatedAt: new Date(nowMs).toISOString(),
     groups,
     modelBurnStats,
+    modelTiers,
     activeModel: params.activeModel,
+    policy,
+    advisories: params.advisories ?? [],
+    pausedGroups: params.pausedGroups ?? [],
+    resetNotices: params.resetNotices ?? [],
     error: null,
+  }
+}
+
+async function mirrorBurnStatsToDisk(stats: ModelBurnStat[], tiers: QuotaSnapshot['modelTiers']): Promise<void> {
+  const target = process.env.AGY_BURN_MIRROR_PATH || DEFAULT_BURN_MIRROR_PATH
+  try {
+    await mkdir(dirname(target), { recursive: true })
+    const tmp = `${target}.${process.pid}.tmp`
+    await writeFile(
+      tmp,
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), modelBurnStats: stats, modelTiers: tiers }, null, 2),
+      'utf8',
+    )
+    await rename(tmp, target)
+  } catch {
+    // Non-fatal mirror error
   }
 }
 
@@ -225,25 +273,52 @@ async function runAgyCommand(args: string[]): Promise<string> {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
-  let cachedModels: string[] = []
+  let cachedModels: ParsedModelItem[] = []
   let modelsFetchedAt = 0
   let activeModel: string | null = null
   let lastSnapshot: QuotaSnapshot | null = null
   let refreshInFlight: Promise<QuotaSnapshot> | null = null
+  const advisories: AdvisoryNotice[] = []
+  let pausedGroups: PausedGroup[] = []
+  const resetNotices: string[] = []
 
-  async function getModels(): Promise<string[]> {
+  function recordAdvisory(notice: AdvisoryNotice): void {
+    advisories.unshift(notice)
+    if (advisories.length > MAX_ADVISORIES) advisories.length = MAX_ADVISORIES
+    if (lastSnapshot) {
+      lastSnapshot = { ...lastSnapshot, advisories: [...advisories], pausedGroups: [...pausedGroups] }
+      orca.panels.post('quota.updated', lastSnapshot)
+    }
+  }
+
+  async function readPolicy(): Promise<PolicyState> {
+    try {
+      const modeRaw = await orca.settings.get('enforcementMode')
+      const warnRaw = await orca.settings.get('warningThresholdPct')
+      const dangerRaw = await orca.settings.get('dangerThresholdPct')
+      return {
+        enforcementMode: modeRaw === 'auto' ? 'auto' : 'advise',
+        warningThresholdPct: typeof warnRaw === 'number' ? warnRaw : 20,
+        dangerThresholdPct: typeof dangerRaw === 'number' ? dangerRaw : 5,
+      }
+    } catch {
+      return { enforcementMode: 'advise', warningThresholdPct: 20, dangerThresholdPct: 5 }
+    }
+  }
+
+  async function getModels(): Promise<ParsedModelItem[]> {
     if (cachedModels.length > 0 && Date.now() - modelsFetchedAt < MODELS_CACHE_MS) {
       return cachedModels
     }
     try {
       const stdout = await runAgyCommand(['models'])
-      const parsed = parseAgyModels(stdout)
+      const parsed = parseAgyModelItems(stdout)
       if (parsed.length > 0) {
         cachedModels = parsed
         modelsFetchedAt = Date.now()
       }
     } catch {
-      // Fall back to group descriptions if `agy models` fails transiently
+      // Fall back to group descriptions
     }
     return cachedModels
   }
@@ -252,6 +327,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (refreshInFlight) return refreshInFlight
     refreshInFlight = (async () => {
       const nowMs = Date.now()
+      const policy = await readPolicy()
       try {
         const [usageRaw, allModels] = await Promise.all([
           runAgyCommand(['usage', '--json']),
@@ -262,11 +338,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         const rawHistory = (await orca.storage.get(HISTORY_KEY)) as HistoryPoint[] | undefined
         const history: HistoryPoint[] = Array.isArray(rawHistory) ? rawHistory.slice(-MAX_HISTORY_POINTS) : []
 
-        const rawBurnMap = (await orca.storage.get(MODEL_BURN_KEY)) as
-          | Record<string, StoredModelBurn>
-          | undefined
+        const rawBurnMap = (await orca.storage.get(MODEL_BURN_KEY)) as Record<string, StoredModelBurn> | undefined
         const modelBurnMap: Record<string, StoredModelBurn> =
           rawBurnMap && typeof rawBurnMap === 'object' ? { ...rawBurnMap } : {}
+
+        const rawPaused = (await orca.storage.get(PAUSED_GROUPS_KEY)) as PausedGroup[] | undefined
+        if (Array.isArray(rawPaused)) pausedGroups = rawPaused
 
         const currentBuckets: Record<string, number> = {}
         for (const g of usage.command?.data?.groups ?? []) {
@@ -281,16 +358,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (prev && activeModel) {
           const dtHours = (nowMs - prev.ts) / 3_600_000
           if (dtHours > 1 / 120 && dtHours < 2) {
-            const isGemModel = classifyModelGroup(activeModel) === 'gemini'
-            const targetBucket = isGemModel ? 'gemini-5h' : '3p-5h'
+            const targetBucket = classifyModelGroup(activeModel) === 'gemini' ? 'gemini-5h' : '3p-5h'
             const prevVal = prev.buckets[targetBucket]
             const currVal = currentBuckets[targetBucket]
             if (typeof prevVal === 'number' && typeof currVal === 'number' && prevVal > currVal) {
-              const entry = modelBurnMap[activeModel] ?? {
-                totalPctDropped: 0,
-                totalHours: 0,
-                samples: 0,
-              }
+              const entry = modelBurnMap[activeModel] ?? { totalPctDropped: 0, totalHours: 0, samples: 0 }
               entry.totalPctDropped += prevVal - currVal
               entry.totalHours += dtHours
               entry.samples += 1
@@ -311,20 +383,52 @@ export default function activate(orca: OrcaWorkerApi): void {
           history,
           modelBurnMap,
           activeModel,
+          policy,
+          advisories: [...advisories],
+          pausedGroups: [...pausedGroups],
+          resetNotices: [...resetNotices],
           nowMs,
         })
+
+        // Detect quota resets for previously paused groups
+        const stillPaused: PausedGroup[] = []
+        for (const pg of pausedGroups) {
+          const match = snapshot.groups.find((g) => g.id === pg.groupId)
+          if (match && match.effectivePct > policy.dangerThresholdPct) {
+            const msg = `${match.name} quota refreshed (${match.effectivePct.toFixed(2)}%); ready to resume.`
+            resetNotices.unshift(msg)
+            if (resetNotices.length > 5) resetNotices.length = 5
+            orca.log(msg)
+            orca.panels.post('quota.resetDetected', { groupId: match.id, name: match.name })
+          } else {
+            stillPaused.push(pg)
+          }
+        }
+        if (stillPaused.length !== pausedGroups.length) {
+          pausedGroups = stillPaused
+          snapshot.pausedGroups = [...pausedGroups]
+          snapshot.resetNotices = [...resetNotices]
+          await orca.storage.set(PAUSED_GROUPS_KEY, pausedGroups)
+        }
+
+        void mirrorBurnStatsToDisk(snapshot.modelBurnStats, snapshot.modelTiers)
         lastSnapshot = snapshot
         orca.panels.post('quota.updated', snapshot)
         return snapshot
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err)
         const errorSnapshot: QuotaSnapshot = lastSnapshot
-          ? { ...lastSnapshot, error: message }
+          ? { ...lastSnapshot, policy, error: message }
           : {
               updatedAt: new Date(nowMs).toISOString(),
               groups: [],
               modelBurnStats: [],
+              modelTiers: [],
               activeModel,
+              policy,
+              advisories: [...advisories],
+              pausedGroups: [...pausedGroups],
+              resetNotices: [...resetNotices],
               error: message,
             }
         orca.panels.post('quota.updated', errorSnapshot)
@@ -343,6 +447,39 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.hooks.on('agent.launch.before', async (event, next) => {
+    const decision = evaluateLaunchHook(lastSnapshot, event)
+    if (decision.kind === 'pass') return next(event)
+    if (decision.kind === 'advise') {
+      orca.log(`[launch advise] ${decision.advisory.message}`)
+      recordAdvisory(decision.advisory)
+      return next(event)
+    }
+    if (decision.kind === 'rewrite') {
+      orca.log(`[launch auto-downgrade] ${decision.advisory.message}`)
+      recordAdvisory(decision.advisory)
+      return next({ ...event, command: decision.command })
+    }
+    orca.log(`[launch paused] ${decision.reason}`)
+    if (!pausedGroups.some((p) => p.groupId === decision.pausedGroup.groupId)) {
+      pausedGroups = [...pausedGroups, decision.pausedGroup]
+      await orca.storage.set(PAUSED_GROUPS_KEY, pausedGroups)
+    }
+    recordAdvisory(decision.advisory)
+    return { deny: decision.reason }
+  })
+
+  orca.hooks.on('agent.prompt.before', (event, next) => {
+    const decision = evaluatePromptHook(lastSnapshot, event)
+    if (decision.kind === 'pass') return next(event)
+    if (decision.kind === 'rewrite') {
+      return next({ ...event, prompt: decision.prompt })
+    }
+    orca.log(`[prompt paused] ${decision.reason}`)
+    recordAdvisory(decision.advisory)
+    return { deny: decision.reason }
+  })
+
   orca.panels.handle('quota.get', async () => {
     if (lastSnapshot && Date.now() - Date.parse(lastSnapshot.updatedAt) < 15_000) {
       return lastSnapshot
@@ -351,6 +488,45 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('quota.refresh', async () => refresh())
+
+  orca.panels.handle('quota.setPolicy', async (input) => {
+    const current = await readPolicy()
+    const nextMode: EnforcementMode = input.enforcementMode === 'auto' ? 'auto' : input.enforcementMode === 'advise' ? 'advise' : current.enforcementMode
+    await orca.settings.set('enforcementMode', nextMode)
+    if (typeof input.warningThresholdPct === 'number') {
+      await orca.settings.set('warningThresholdPct', input.warningThresholdPct)
+    }
+    if (typeof input.dangerThresholdPct === 'number') {
+      await orca.settings.set('dangerThresholdPct', input.dangerThresholdPct)
+    }
+    const updatedPolicy = await readPolicy()
+    if (lastSnapshot) {
+      lastSnapshot = { ...lastSnapshot, policy: updatedPolicy }
+      orca.panels.post('quota.updated', lastSnapshot)
+      return lastSnapshot
+    }
+    return refresh()
+  })
+
+  orca.panels.handle('quota.selectModel', async (input) => {
+    const snap = lastSnapshot ?? (await refresh())
+    return selectModel({
+      groups: snap.groups,
+      modelTiers: snap.modelTiers,
+      input,
+    })
+  })
+
+  orca.commands.register('quota.togglePolicy', async () => {
+    const current = await readPolicy()
+    const nextMode: EnforcementMode = current.enforcementMode === 'advise' ? 'auto' : 'advise'
+    await orca.settings.set('enforcementMode', nextMode)
+    if (lastSnapshot) {
+      lastSnapshot = { ...lastSnapshot, policy: { ...current, enforcementMode: nextMode } }
+      orca.panels.post('quota.updated', lastSnapshot)
+    }
+    return `Antigravity Quota Monitor policy: ${nextMode}`
+  })
 
   const timer = setInterval(() => {
     void refresh()

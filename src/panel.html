@@ -66,6 +66,66 @@
     }
     .btn:hover { filter: brightness(1.1); }
     .btn:disabled { opacity: 0.5; cursor: default; }
+    .policy-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      margin-bottom: 10px;
+    }
+    .policy-desc {
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .segmented {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .seg-btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      padding: 3px 8px;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .notice-banner {
+      background: rgba(234, 179, 8, 0.14);
+      border: 1px solid rgba(234, 179, 8, 0.4);
+      color: var(--yellow);
+      border-radius: 8px;
+      padding: 7px 10px;
+      margin-bottom: 10px;
+      font-size: 11px;
+    }
+    .notice-banner.reset {
+      background: rgba(34, 197, 94, 0.14);
+      border-color: rgba(34, 197, 94, 0.4);
+      color: var(--green);
+    }
+    .tier-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid currentColor;
+      text-transform: uppercase;
+    }
+    .tier-low { color: var(--green); }
+    .tier-medium { color: var(--yellow); }
+    .tier-high { color: var(--red); }
     .error-banner {
       background: rgba(239, 68, 68, 0.14);
       border: 1px solid rgba(239, 68, 68, 0.4);
@@ -241,6 +301,17 @@
     </div>
     <button class="btn" id="refresh-btn" type="button">Refresh</button>
   </div>
+  <div class="policy-bar">
+    <div>
+      <div style="font-weight:600;font-size:11px">Hook Policy</div>
+      <div class="policy-desc" id="policy-desc">Advise: warns &amp; recommends</div>
+    </div>
+    <div class="segmented" role="group" aria-label="Hook enforcement mode">
+      <button class="seg-btn active" id="policy-advise" type="button" data-policy="advise">Advise</button>
+      <button class="seg-btn" id="policy-auto" type="button" data-policy="auto">Auto</button>
+    </div>
+  </div>
+  <div id="notice-box"></div>
   <div id="error-box"></div>
   <div id="content"><div class="empty-state">Fetching quota data from agy…</div></div>
 
@@ -393,6 +464,23 @@
       if (!snap) return;
       updatedEl.textContent = `Updated ${new Date(snap.updatedAt).toLocaleTimeString()}`;
 
+      const mode = (snap.policy && snap.policy.enforcementMode) || 'advise';
+      document.getElementById('policy-advise').classList.toggle('active', mode === 'advise');
+      document.getElementById('policy-auto').classList.toggle('active', mode === 'auto');
+      document.getElementById('policy-desc').textContent =
+        mode === 'auto' ? 'Auto: step-down & pause ≤5%' : 'Advise: warns & recommends';
+
+      const noticeBox = document.getElementById('notice-box');
+      const noticeParts = [];
+      if (snap.resetNotices && snap.resetNotices.length > 0) {
+        noticeParts.push(`<div class="notice-banner reset">${esc(snap.resetNotices[0])}</div>`);
+      }
+      if (snap.pausedGroups && snap.pausedGroups.length > 0) {
+        const names = snap.pausedGroups.map((p) => esc(p.name)).join(', ');
+        noticeParts.push(`<div class="notice-banner">Auto-paused at reserve buffer: ${names}</div>`);
+      }
+      noticeBox.innerHTML = noticeParts.join('');
+
       errBox.innerHTML = snap.error ? `<div class="error-banner">${esc(snap.error)}</div>` : '';
 
       if (!snap.groups || snap.groups.length === 0) {
@@ -438,12 +526,49 @@
           `).join('')
         : '<div class="tile-sub">Tracking begins automatically as quota changes during sessions.</div>';
 
+      const tiers = snap.modelTiers || [];
+      const tiersOpen = Boolean(state.expandedModels['__tiers__']);
+      const tiersBody = tiersOpen
+        ? tiers.map((t) => `
+            <div class="burn-row">
+              <span>${esc(t.displayName)}</span>
+              <span>
+                <span class="tier-badge tier-${esc(t.tier)}">${esc(t.tier)}</span>
+                <span class="tile-sub">${t.avgPctPerHour !== null ? `${t.avgPctPerHour.toFixed(2)}%/hr` : t.source}</span>
+              </span>
+            </div>
+          `).join('')
+        : '';
+
+      const advisories = snap.advisories || [];
+      const advHtml = advisories.length > 0
+        ? `<div class="burn-card" style="margin-top:10px">
+             <div class="models-toggle" style="cursor:default"><span>Recent Hook Activity</span></div>
+             ${advisories.slice(0, 3).map((a) => `
+               <div class="burn-row">
+                 <span>${esc(a.message)}</span>
+                 <span class="tile-sub">${esc(a.action)}</span>
+               </div>
+             `).join('')}
+           </div>`
+        : '';
+
       content.innerHTML = `
         ${cardsHtml}
         <div class="burn-card">
           <div class="models-title" style="margin-bottom:6px">Observed Model Burn Rates</div>
           ${burnHtml}
+          ${tiers.length > 0 ? `
+            <div class="models-section" style="margin-top:8px">
+              <button class="models-toggle" type="button" data-toggle-models="__tiers__" aria-expanded="${tiersOpen}">
+                <span>Burn-Rate Tiers (${tiers.length})</span>
+                <span>${tiersOpen ? '▾' : '▸'}</span>
+              </button>
+              ${tiersBody}
+            </div>
+          ` : ''}
         </div>
+        ${advHtml}
       `;
     }
 
@@ -466,6 +591,16 @@
       if (!groupId) return;
       state.expandedModels[groupId] = !state.expandedModels[groupId];
       render();
+    });
+
+    document.querySelectorAll('[data-policy]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.orca || !window.orca.plugin) return;
+        const mode = btn.getAttribute('data-policy');
+        if (mode !== 'advise' && mode !== 'auto') return;
+        state.snapshot = await window.orca.plugin.request('quota.setPolicy', { enforcementMode: mode });
+        render();
+      });
     });
 
     document.getElementById('refresh-btn').addEventListener('click', async () => {

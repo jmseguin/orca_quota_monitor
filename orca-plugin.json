@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "antigravity-quota-monitor",
   "name": "Antigravity Quota Monitor",
-  "version": "0.1.0",
-  "description": "Monitors Antigravity model quotas (Weekly & 5h) with dual-ring gauges, reset timers, burn-rate runway, and included models.",
+  "version": "0.2.0",
+  "description": "Monitors Antigravity model quotas (Weekly & 5h) with dual-ring gauges, reset timers, burn-rate tiers, and guardrail hooks.",
   "engines": {
     "orca": ">=1.4.274"
   },
@@ -24,9 +24,57 @@
         "ui": "html"
       }
     ],
+    "commands": [
+      {
+        "id": "quota.togglePolicy",
+        "title": "Antigravity Quota: Toggle Advise / Auto Policy"
+      }
+    ],
     "events": [
       {
         "on": "agent.status.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
+      },
+      {
+        "event": "agent.prompt.before",
+        "onError": "pass"
+      }
+    ],
+    "settings": [
+      {
+        "key": "enforcementMode",
+        "title": "Quota Enforcement Mode",
+        "description": "Advise warns and injects tier guidance; Auto also steps down models in Warning and pauses automated launches/prompts at Danger.",
+        "type": "string",
+        "default": "advise",
+        "enum": ["advise", "auto"],
+        "enumLabels": [
+          "Advise (warn & recommend)",
+          "Auto (step-down & pause at Danger)"
+        ]
+      },
+      {
+        "key": "warningThresholdPct",
+        "title": "Warning Threshold (%)",
+        "description": "Remaining quota percentage at or below which a group enters Warning.",
+        "type": "number",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 90
+      },
+      {
+        "key": "dangerThresholdPct",
+        "title": "Danger Reserve Threshold (%)",
+        "description": "Remaining quota percentage at or below which a group enters Danger and preserves a reserve buffer.",
+        "type": "number",
+        "default": 5,
+        "minimum": 0,
+        "maximum": 50
       }
     ]
   },
@@ -36,6 +84,9 @@
     },
     {
       "kind": "agent:read"
+    },
+    {
+      "kind": "settings:own"
     }
   ]
 }
