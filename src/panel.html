@@ -320,7 +320,7 @@
   <div id="content"><div class="empty-state">Fetching quota data from agy…</div></div>
 
   <script>
-    const state = { snapshot: null, loading: false, expandedModels: {} };
+    const state = { snapshot: null, loading: false, expandedModels: {}, lastContentKey: '' };
 
     function esc(str) {
       return String(str ?? '')
@@ -447,7 +447,7 @@
             <span class="tile-pct tone-${tone}">${bucket.remainingPct.toFixed(2)}%</span>
           </div>
           <div class="tile-row">
-            <span class="tile-sub">Reset in: ${formatCountdown(secs)}</span>
+            <span class="tile-sub" data-countdown="${esc(bucket.resetTime || '')}">Reset in: ${formatCountdown(secs)}</span>
             <span class="tile-sub">Reset Time: ${formatResetTime(bucket.resetTime)}</span>
           </div>
           ${burnHtml}
@@ -501,9 +501,36 @@
       errBox.innerHTML = snap.error ? `<div class="error-banner">${esc(snap.error)}</div>` : '';
 
       if (!snap.groups || snap.groups.length === 0) {
-        content.innerHTML = '<div class="empty-state">No quota groups reported by agy usage.</div>';
+        if (state.lastContentKey !== '__empty__') {
+          state.lastContentKey = '__empty__';
+          content.innerHTML = '<div class="empty-state">No quota groups reported by agy usage.</div>';
+        }
         return;
       }
+
+      const contentKey = JSON.stringify({
+        groups: snap.groups.map((g) => ({
+          id: g.id,
+          status: g.status,
+          effectivePct: g.effectivePct,
+          wk: g.weekly?.remainingPct,
+          wkBurn: g.weekly?.burnRatePctPerHour,
+          fh: g.fiveHour?.remainingPct,
+          fhDis: g.fiveHour?.disabled,
+          fhBurn: g.fiveHour?.burnRatePctPerHour,
+          models: g.models.length,
+        })),
+        burnStats: snap.modelBurnStats,
+        tiers: snap.modelTiers?.length,
+        advisories: snap.advisories?.slice(0, 3),
+        expanded: state.expandedModels,
+      });
+
+      if (contentKey === state.lastContentKey) {
+        updateCountdowns();
+        return;
+      }
+      state.lastContentKey = contentKey;
 
       const cardsHtml = snap.groups.map((g) => {
         const isOpen = Boolean(state.expandedModels[g.id]);
@@ -589,12 +616,46 @@
       `;
     }
 
+    function updateCountdowns() {
+      document.querySelectorAll('[data-countdown]').forEach((el) => {
+        const iso = el.getAttribute('data-countdown');
+        if (!iso) return;
+        const ms = Date.parse(iso) - Date.now();
+        if (Number.isNaN(ms)) return;
+        el.textContent = `Reset in: ${formatCountdown(Math.max(0, Math.round(ms / 1000)))}`;
+      });
+    }
+
+    function saveLocalSnapshot(snap) {
+      try {
+        if (snap && Array.isArray(snap.groups) && snap.groups.length > 0) {
+          localStorage.setItem('aqm_last_snapshot', JSON.stringify(snap));
+        }
+      } catch {}
+    }
+
+    function restoreLocalSnapshot() {
+      try {
+        const raw = localStorage.getItem('aqm_last_snapshot');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.groups) && parsed.groups.length > 0) {
+            state.snapshot = parsed;
+            render();
+          }
+        }
+      } catch {}
+    }
+
     async function loadInitial() {
+      restoreLocalSnapshot();
       if (!window.orca || !window.orca.plugin) return;
       state.loading = true;
       render();
       try {
-        state.snapshot = await window.orca.plugin.request('quota.get');
+        const snap = await window.orca.plugin.request('quota.get');
+        state.snapshot = snap;
+        saveLocalSnapshot(snap);
       } finally {
         state.loading = false;
         render();
@@ -616,6 +677,7 @@
         const mode = btn.getAttribute('data-policy');
         if (mode !== 'default' && mode !== 'off' && mode !== 'advise' && mode !== 'auto') return;
         state.snapshot = await window.orca.plugin.request('quota.setPolicy', { enforcementMode: mode });
+        saveLocalSnapshot(state.snapshot);
         render();
       });
     });
@@ -626,6 +688,7 @@
       render();
       try {
         state.snapshot = await window.orca.plugin.request('quota.refresh');
+        saveLocalSnapshot(state.snapshot);
       } finally {
         state.loading = false;
         render();
@@ -635,13 +698,14 @@
     if (window.orca && window.orca.plugin) {
       window.orca.plugin.on('quota.updated', (snap) => {
         state.snapshot = snap;
+        saveLocalSnapshot(snap);
         render();
       });
       void loadInitial();
     }
 
     setInterval(() => {
-      if (state.snapshot) render();
+      if (state.snapshot) updateCountdowns();
     }, 1000);
   </script>
 </body>

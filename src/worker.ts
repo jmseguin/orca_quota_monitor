@@ -24,6 +24,7 @@ const execFileAsync = promisify(execFile)
 const HISTORY_KEY = 'quota_history_v1'
 const MODEL_BURN_KEY = 'model_burn_stats_v1'
 const PAUSED_GROUPS_KEY = 'paused_groups_v1'
+const LAST_SNAPSHOT_KEY = 'last_snapshot_v1'
 const MAX_HISTORY_POINTS = 500
 const MAX_ADVISORIES = 10
 const POLL_INTERVAL_MS = 60_000
@@ -507,6 +508,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
         void mirrorBurnStatsToDisk(snapshot.modelBurnStats, snapshot.modelTiers)
         lastSnapshot = snapshot
+        await orca.storage.set(LAST_SNAPSHOT_KEY, snapshot)
         orca.panels.post('quota.updated', snapshot)
         return snapshot
       } catch (err: unknown) {
@@ -599,6 +601,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('quota.get', async () => {
     if (lastSnapshot && Date.now() - Date.parse(lastSnapshot.updatedAt) < 15_000) {
       return lastSnapshot
+    }
+    if (!lastSnapshot) {
+      const cached = (await orca.storage.get(LAST_SNAPSHOT_KEY)) as QuotaSnapshot | undefined
+      if (cached && Array.isArray(cached.groups) && cached.groups.length > 0) {
+        lastSnapshot = cached
+        void refresh()
+        return cached
+      }
     }
     return refresh()
   })
