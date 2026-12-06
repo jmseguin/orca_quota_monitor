@@ -68,13 +68,13 @@
     .btn:disabled { opacity: 0.5; cursor: default; }
     .policy-bar {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 6px 10px;
+      padding: 7px 10px;
       margin-bottom: 10px;
     }
     .policy-desc {
@@ -82,20 +82,22 @@
       color: var(--muted);
     }
     .segmented {
-      display: inline-flex;
+      display: flex;
+      width: 100%;
       border: 1px solid var(--border);
       border-radius: 6px;
       overflow: hidden;
-      flex-shrink: 0;
     }
     .seg-btn {
+      flex: 1;
       background: transparent;
       color: var(--muted);
       border: none;
-      padding: 3px 8px;
+      padding: 4px 6px;
       font-size: 10.5px;
       font-weight: 600;
       cursor: pointer;
+      text-align: center;
     }
     .seg-btn.active {
       background: var(--accent);
