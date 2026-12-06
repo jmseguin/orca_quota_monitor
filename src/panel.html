@@ -473,7 +473,7 @@
       const wsName = snap.focusedWorkspaceName;
       const modeLabel = mode.charAt(0).toUpperCase() + mode.slice(1);
       document.getElementById('policy-title').textContent =
-        wsName ? `Hook Policy · ${wsName}` : 'Hook Policy';
+        scope === 'project' ? 'Hook Policy · Project' : 'Hook Policy · Global';
       document.getElementById('policy-default').classList.toggle('active', scope === 'global');
       document.getElementById('policy-off').classList.toggle('active', scope === 'project' && mode === 'off');
       document.getElementById('policy-advise').classList.toggle('active', scope === 'project' && mode === 'advise');
