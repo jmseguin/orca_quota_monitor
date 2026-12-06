@@ -291,12 +291,30 @@ export default function activate(orca: OrcaWorkerApi): void {
   let focusedWorkspaceId: string | null = null
   let focusedWorkspaceName: string | null = null
 
+  function resolveWorkspacePath(wsId: string | null | undefined): string | undefined {
+    if (!wsId) return undefined
+    const cached = workspacePaths.get(wsId)
+    if (cached) return cached
+    const sepIdx = wsId.indexOf('::/')
+    if (sepIdx !== -1) {
+      const extracted = wsId.slice(sepIdx + 2)
+      if (existsSync(extracted)) {
+        workspacePaths.set(wsId, extracted)
+        return extracted
+      }
+    }
+    return undefined
+  }
+
   async function syncWorkspaces(): Promise<void> {
     if (orca.host.has('workspace.list')) {
       try {
-        const res = (await orca.host.call('workspace.list')) as { workspaces?: Array<{ id: string; path: string }> }
+        const res = (await orca.host.call('workspace.list')) as {
+          workspaces?: Array<{ id: string; path: string; projectId?: string | null }>
+        }
         for (const ws of res?.workspaces ?? []) {
           if (ws.id && ws.path) workspacePaths.set(ws.id, ws.path)
+          if (ws.projectId && ws.path) workspacePaths.set(`${ws.projectId}::${ws.path}`, ws.path)
         }
       } catch {
         // Non-fatal
@@ -326,7 +344,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     wsPath: string | undefined
   }> {
     const globalPolicy = await readPolicy()
-    const wsPath = focusedWorkspaceId ? workspacePaths.get(focusedWorkspaceId) : undefined
+    const wsPath = resolveWorkspacePath(focusedWorkspaceId)
     const hasProjectFile = Boolean(wsPath && existsSync(join(wsPath, '.agents', 'quota-policy.json')))
     const effectivePolicy = readProjectPolicy(wsPath, globalPolicy)
     return {
@@ -538,10 +556,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (event.terminalId && event.workspaceId) {
       terminalWorkspace.set(event.terminalId, event.workspaceId)
     }
-    if (event.workspaceId && !workspacePaths.has(event.workspaceId)) {
+    if (event.workspaceId && !resolveWorkspacePath(event.workspaceId)) {
       await syncWorkspaces()
     }
-    const wsPath = event.workspaceId ? workspacePaths.get(event.workspaceId) : undefined
+    const wsPath = resolveWorkspacePath(event.workspaceId)
     const effectivePolicy = lastSnapshot ? readProjectPolicy(wsPath, lastSnapshot.policy) : undefined
     const decision = evaluateLaunchHook(lastSnapshot, event, undefined, effectivePolicy)
     if (decision.kind === 'pass') return next(event)
@@ -566,7 +584,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.hooks.on('agent.prompt.before', (event, next) => {
     const wsId = terminalWorkspace.get(event.terminalId) ?? focusedWorkspaceId
-    const wsPath = wsId ? workspacePaths.get(wsId) : undefined
+    const wsPath = resolveWorkspacePath(wsId)
     const effectivePolicy = lastSnapshot ? readProjectPolicy(wsPath, lastSnapshot.policy) : undefined
     const decision = evaluatePromptHook(lastSnapshot, event, undefined, effectivePolicy)
     if (decision.kind === 'pass') return next(event)
