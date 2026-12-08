@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "antigravity-quota-monitor",
-  "name": "Antigravity Quota Monitor",
-  "version": "0.2.0",
-  "description": "Monitors Antigravity model quotas (Weekly & 5h) with dual-ring gauges, reset timers, burn-rate tiers, and guardrail hooks.",
+  "id": "quota-monitor",
+  "name": "Orca Quota Monitor",
+  "version": "0.2.1",
+  "description": "Monitors AI model quotas, burn rates, and guardrail hooks in Orca (currently Antigravity; Claude Code and other providers on the roadmap).",
   "engines": {
     "orca": ">=1.4.274"
   },
@@ -13,8 +13,8 @@
   "contributes": {
     "panels": [
       {
-        "id": "antigravity-quota-monitor",
-        "title": "Antigravity Quota Monitor",
+        "id": "quota-monitor",
+        "title": "Orca Quota Monitor",
         "icon": {
           "path": "M10 2h4 M12 14l3-3 M12 6a8 8 0 1 0 0 16a8 8 0 1 0 0 -16",
           "viewBox": "0 0 24 24",
@@ -27,7 +27,8 @@
     "commands": [
       {
         "id": "quota.togglePolicy",
-        "title": "Antigravity Quota: Toggle Advise / Auto Policy"
+        "title": "Quota Monitor: Toggle Hook Policy",
+        "when": "global"
       }
     ],
     "events": [
